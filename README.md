@@ -10,7 +10,7 @@ CC: Tweaked scripts for a heads-up display of a bore (a Create / Sable ship):
 
 - `borehud/router.lua` also runs on the bore's computer, next to bore_tx. It reads the
   control panel's Redstone Link signals through Propulsion: Simulated's `links` API and
-  sets the two track speed controllers (W/S drive, A/D steer, L ignition arms it).
+  sets the two track speed controllers (W/S drive, A/D steer).
   Change its settings in `/borehud/config/router.cfg` (any key of its `CFG`), because
   updates replace `router.lua`. If it stops (a missing speed controller, say), the error
   shows under bore_tx's lines and in `/borehud/logs/router.log`, and bore_tx keeps

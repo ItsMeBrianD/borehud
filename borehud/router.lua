@@ -8,7 +8,7 @@
 -- Put your settings in /borehud/config/router.cfg, not in this file: updates
 -- from GitHub replace this file. Any key there replaces the one below, e.g.
 --   { inputs = { left = { "a", "b" }, right = { ... }, forward = { ... },
---                back = { ... }, ignition = { ... } }, drive = 80 }
+--                back = { ... } }, drive = 80 }
 -- startup.lua runs it next to bore_tx on the bore's computer.
 
 local BELT = "bits_n_tracks:industrial_belt"
@@ -19,16 +19,12 @@ local CFG = {
     right    = { BELT, "createdeco:andesite_sheet" },  -- Steering Right (D)
     forward  = { BELT, "minecraft:blaze_rod" },        -- Throttle Press (W)
     back     = { BELT, "minecraft:stick" },            -- Throttle Lift  (S)
-    ignition = { "create:copper_sheet", BELT },        -- Ignition (L)
   },
-  ignitionLatches = true, -- panel latches ignition: on while signal is high. false = each press toggles.
   tracks = {
     left  = { name = "ship_Create_RotationSpeedController_0", invert = false },
     right = { name = "ship_Create_RotationSpeedController_1", invert = true },
   },
   drive = 64, turn = 48, maxRpm = 256, poll = 0.1,
-  startArmed = false,
-  ignitionSide = nil,
 }
 
 local CFG_PATH = "/borehud/config/router.cfg"
@@ -74,8 +70,6 @@ for side, t in pairs(CFG.tracks) do
   tracks[side] = { p = p, invert = t.invert, last = nil }
 end
 
-local armed = CFG.startArmed
-local lastIgn = 0
 local function clamp(v) return math.max(-CFG.maxRpm, math.min(CFG.maxRpm, v)) end
 
 local function read()
@@ -100,40 +94,24 @@ local function apply(targets)
   if #jobs > 0 then parallel.waitForAll(table.unpack(jobs)) end
 end
 
-local function setArmed(on)
-  armed = on
-  if CFG.ignitionSide then redstone.setOutput(CFG.ignitionSide, on) end
-end
-setArmed(armed)
-
 term.clear(); term.setCursorPos(1, 1)
 print("router running. Ctrl+T stops and zeroes the tracks.")
 
 local ok, err = pcall(function()
   while true do
     local v = read()
-    if CFG.ignitionLatches then
-      if (v.ignition > 0) ~= armed then setArmed(v.ignition > 0) end
-    elseif v.ignition > 0 and lastIgn == 0 then
-      setArmed(not armed)
-    end
-    lastIgn = v.ignition
     local fwd = v.forward - v.back
     local steer = v.right - v.left
-    local L, R = 0, 0
-    if armed then
-      L = fwd * CFG.drive + steer * CFG.turn
-      R = fwd * CFG.drive - steer * CFG.turn
-    end
+    local L = fwd * CFG.drive + steer * CFG.turn
+    local R = fwd * CFG.drive - steer * CFG.turn
     apply({ left = L, right = R })
     term.setCursorPos(1, 3); term.clearLine()
-    write(("%s  L %4d  R %4d"):format(armed and "ARMED" or "safe ", tracks.left.last or 0, tracks.right.last or 0))
+    write(("L %4d  R %4d"):format(tracks.left.last or 0, tracks.right.last or 0))
     sleep(CFG.poll)
   end
 end)
 
 for _, t in pairs(tracks) do t.last = nil end
 apply({ left = 0, right = 0 })
-if CFG.ignitionSide then redstone.setOutput(CFG.ignitionSide, false) end
 if not ok and err ~= "Terminated" then error(err, 0) end
 print("\nrouter stopped, tracks zeroed")
