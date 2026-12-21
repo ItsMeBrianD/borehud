@@ -1,0 +1,7 @@
+.DS_Store
+# Per-install state: never commit.
+borehud/config/
+borehud/logs/
+borehud/ROLE
+borehud/COMMIT
+borehud/.update/
