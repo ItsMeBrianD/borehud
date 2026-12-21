@@ -8,6 +8,12 @@
 --                    and asks (left track / right track / borehead), then saves it
 --   router head on|off   spin the borehead up when the router starts, or not
 --
+-- Actions (optional panel links, add them under inputs in router.cfg):
+--   inputs.head = { a, b }   borehead spins while this signal is high
+--   inputs.snap = { a, b }   while high, slowly turn to the nearest 90 deg
+--                            (A/D still override it). Heading comes from the
+--                            ship API's getEuler yaw, or a navigation table.
+--
 -- The Avionics bridge names speed controllers ship_Create_RotationSpeedController_<n>
 -- by the lowest free number, so adding one can shift which is which. The
 -- router won't guess: with more than two controllers and no saved mapping it
@@ -37,6 +43,10 @@ local CFG = {
   headRamp = 64,     -- rpm per second while spinning up
   headOn = true,     -- spin it up when the router starts (`router head on|off`)
   drive = 64, turn = 48, maxRpm = 256, poll = 0.1,
+  snapTurn = 10,     -- most rpm the snap may add to steer (keep it slow)
+  snapGain = 1,      -- rpm per degree off
+  snapDeadband = 0.5, -- degrees: close enough
+  snapInvert = false, -- flips the turn direction (it also learns this by itself)
 }
 local SPEED_TYPE = "Create_RotationSpeedController"
 
@@ -223,6 +233,51 @@ end
 term.clear(); term.setCursorPos(1, 1)
 print("router running. Ctrl+T stops the tracks and the head.")
 
+-- Heading in degrees, or nil.
+local nav = peripheral.find and peripheral.find("navigation_table")
+local function heading()
+  local api = (type(ship) == "table" and ship) or (type(sublevel) == "table" and sublevel) or nil
+  if api and type(api.getEuler) == "function" then
+    local ok, yaw = pcall(api.getEuler)
+    if ok and type(yaw) == "table" then yaw = yaw.yaw or yaw[1] end
+    if ok and type(yaw) == "number" then return yaw % 360 end
+  end
+  if nav then
+    local ok, h = pcall(nav.getHeading)
+    if ok and type(h) == "number" then return h % 360 end
+  end
+end
+
+-- Snap to grid: steer toward the nearest multiple of 90 deg. If the error
+-- keeps growing while it steers, the turn direction is backwards: flip once.
+local snap = { invert = CFG.snapInvert, worse = 0, lastErr = nil, flipped = false }
+local function snapSteer()
+  local h = heading()
+  if not h then return 0, "no heading" end
+  -- pick the target once per press, so a wrong turn direction shows up as a
+  -- growing error instead of settling on the 45 deg line between two targets
+  snap.target = snap.target or (math.floor(h / 90 + 0.5) * 90) % 360
+  local target = snap.target
+  local errDeg = (target - h + 180) % 360 - 180
+  if math.abs(errDeg) <= CFG.snapDeadband then
+    snap.worse, snap.lastErr = 0, nil
+    return 0, ("aligned %d"):format(target % 360)
+  end
+  if snap.lastErr and not snap.flipped then
+    if math.abs(errDeg) > math.abs(snap.lastErr) + 0.05 then snap.worse = snap.worse + 1
+    elseif math.abs(errDeg) < math.abs(snap.lastErr) - 0.05 then snap.worse = 0 end
+    if snap.worse >= 15 then
+      snap.invert, snap.flipped, snap.worse = not snap.invert, true, 0
+      saved.snapInvert = snap.invert
+      pcall(save)
+    end
+  end
+  snap.lastErr = errDeg
+  local rpm = math.max(-CFG.snapTurn, math.min(CFG.snapTurn, errDeg * CFG.snapGain))
+  if snap.invert then rpm = -rpm end
+  return rpm, ("snap %d (%.1f off)"):format(target % 360, errDeg)
+end
+
 local lastStep
 local ok, err = pcall(function()
   while true do
@@ -231,6 +286,14 @@ local ok, err = pcall(function()
     local steer = v.right - v.left
     local L = fwd * CFG.drive + steer * CFG.turn
     local R = fwd * CFG.drive - steer * CFG.turn
+    local snapText = ""
+    if CFG.inputs.snap and (v.snap or 0) > 0 and steer == 0 then
+      local rpm
+      rpm, snapText = snapSteer()
+      L, R = L + rpm, R - rpm
+    else
+      snap.lastErr, snap.worse, snap.target = nil, 0, nil
+    end
     apply({ left = L, right = R })
     local headOn = CFG.headOn
     if CFG.inputs.head then headOn = (v.head or 0) > 0 end
@@ -239,7 +302,7 @@ local ok, err = pcall(function()
     lastStep = now
     term.setCursorPos(1, 3); term.clearLine()
     write(("L %4d  R %4d"):format(tracks.left.last or 0, tracks.right.last or 0)
-      .. (head and ("  head %d"):format(head.last or 0) or ""))
+      .. (head and ("  head %d"):format(head.last or 0) or "") .. (snapText ~= "" and ("  " .. snapText) or ""))
     sleep(CFG.poll)
   end
 end)
