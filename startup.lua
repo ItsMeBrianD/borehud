@@ -13,6 +13,7 @@ local ROOT = "/borehud"
 shell.setAlias("bore_tx", ROOT .. "/bore_tx.lua")
 shell.setAlias("bore_hud", ROOT .. "/bore_hud.lua")
 shell.setAlias("update", ROOT .. "/update.lua")
+shell.setAlias("router", ROOT .. "/router.lua")
 
 local function readToken(path)
   if not fs.exists(path) then return nil end
@@ -66,12 +67,108 @@ local function runApp()
   return "crash"
 end
 
+-- The control-panel router (tx role only) runs in its own coroutine with
+-- its own window under bore_tx's lines. If it stops (config not filled in
+-- yet, a missing speed controller) the error stays in its window and in
+-- logs/router.log, and bore_tx keeps going.
+local routerPath = ROOT .. "/router.lua"
+local runRouter = role ~= "hud" and fs.exists(routerPath)
+local routerDone = not runRouter
+
+local function routerLog(text)
+  pcall(function()
+    if not fs.exists(ROOT .. "/logs") then fs.makeDir(ROOT .. "/logs") end
+    local h = fs.open(ROOT .. "/logs/router.log", "a")
+    h.writeLine(("[%s] %s"):format(os.date and os.date("%m-%d %H:%M:%S") or "?", text))
+    h.close()
+  end)
+end
+
+local function router()
+  local w, h = term.getSize()
+  local top = 7
+  local win = window.create(term.current(), 1, top, w, math.max(3, h - top + 1))
+  local env = setmetatable({ shell = shell, multishell = multishell }, { __index = _G })
+  local fn, lerr = loadfile(routerPath, nil, env)
+  local co = fn and coroutine.create(fn)
+  local err = lerr
+  -- Resume it with the terminal pointed at its window, so its output
+  -- doesn't land on bore_tx's lines.
+  local filter, ev = nil, { n = 0 }
+  while co do
+    if filter == nil or ev[1] == filter or ev[1] == "terminate" then
+      local old = term.redirect(win)
+      local ok, res = coroutine.resume(co, table.unpack(ev, 1, ev.n))
+      term.redirect(old)
+      if not ok then err = res break end
+      if coroutine.status(co) == "dead" then break end
+      filter = res
+    end
+    ev = table.pack(os.pullEventRaw())
+  end
+  routerDone = true
+  if err then
+    routerLog("stopped: " .. tostring(err))
+    local old = term.redirect(win)
+    if term.isColour() then term.setTextColour(colours.red) end
+    print("router: " .. tostring(err))
+    term.setTextColour(colours.white)
+    term.redirect(old)
+  end
+  while true do os.pullEventRaw("borehud_never") end
+end
+
+-- After Ctrl+T, give the router a moment to zero the tracks.
+local function waitForRouter()
+  local timer = os.startTimer(3)
+  while not routerDone do
+    local e, id = os.pullEventRaw()
+    if e == "timer" and id == timer then break end
+  end
+end
+
+-- Show the app's error; roll back (and reboot) if it was a fresh update.
+local function reportCrash()
+  term.setBackgroundColour(colours.black)
+  term.setTextColour(colours.white)
+  term.setCursorPos(1, 6)
+  printError(tostring(appErr))
+  if guard then
+    local rok, done, commit = pcall(guard.failed, ROOT)
+    if rok and done then return rolledBack(commit) end
+  end
+end
+
+local function fasterChecks()
+  if not gh then return end
+  gh.cfg.checkMinutes = math.min(tonumber(gh.cfg.checkMinutes) or 15, 5)
+  gh.nextCheckAt = math.min(gh.nextCheckAt, gh.now() + 30)
+end
+
 local appResult, updatedSha
 parallel.waitForAny(
-  function() appResult = runApp() end,
   function()
-    if not gh then while true do os.pullEvent("borehud_never") end end
-    updatedSha = gh:run()
+    appResult = runApp()
+    if appResult == "crash" and not routerDone then
+      -- Keep the router (and the updater) going: the tracks stay controlled
+      -- while a fix for bore_tx comes in from GitHub.
+      reportCrash()
+      fasterChecks()
+      while true do
+        if os.pullEventRaw() == "terminate" then appResult = "terminated" break end
+      end
+    end
+    if appResult == "terminated" then waitForRouter() end
+  end,
+  function()
+    -- pcall: Ctrl+T reaches this sleep too while the router stops.
+    local ok, sha = pcall(function() return gh and gh:run() end)
+    if ok and sha then updatedSha = sha return end
+    while true do os.pullEventRaw("borehud_never") end
+  end,
+  function()
+    if runRouter then router() end
+    while true do os.pullEventRaw("borehud_never") end
   end
 )
 
@@ -86,21 +183,14 @@ end
 if updatedSha then return rebootForUpdate(updatedSha) end
 
 if appResult == "crash" then
-  term.setBackgroundColour(colours.black)
-  term.setTextColour(colours.white)
   print()
-  printError(tostring(appErr))
-  if guard then
-    local rok, done, commit = pcall(guard.failed, ROOT)
-    if rok and done then return rolledBack(commit) end
-  end
+  reportCrash()
   if not gh then return end
   -- Wait for a fix from GitHub. Check sooner and more often than usual.
   print("borehud: " .. role .. " crashed. Waiting for a fix from GitHub")
   print("(Ctrl+T for the shell, `update` to check by hand).")
   gh.quiet = false
-  gh.cfg.checkMinutes = math.min(tonumber(gh.cfg.checkMinutes) or 15, 5)
-  gh.nextCheckAt = math.min(gh.nextCheckAt, gh.now() + 30)
+  fasterChecks()
   local ok, sha = pcall(gh.run, gh)
   if ok and sha then return rebootForUpdate(sha) end
   return

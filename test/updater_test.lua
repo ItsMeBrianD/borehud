@@ -270,7 +270,7 @@ end)
 
 test("every Lua file compiles", function()
   for _, path in ipairs({ "startup.lua", "install.lua", "borehud/bore_tx.lua", "borehud/bore_hud.lua",
-      "borehud/update.lua", "borehud/lib/github.lua", "borehud/lib/ghupdate.lua" }) do
+      "borehud/update.lua", "borehud/router.lua", "borehud/lib/github.lua", "borehud/lib/ghupdate.lua" }) do
     local fn, err = load(readRepoFile(path), "=" .. path)
     if not fn then error(err) end
   end

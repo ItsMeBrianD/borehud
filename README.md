@@ -8,6 +8,14 @@ CC: Tweaked scripts for a heads-up display of a bore (a Create / Sable ship):
   a wireless or ender modem) and draws the panel. Tap the hotkey for the next page, hold
   it to hide or show the HUD.
 
+- `borehud/router.lua` also runs on the bore's computer, next to bore_tx. It reads the
+  control panel's Redstone Link signals through Propulsion: Simulated's `links` API and
+  sets the two track speed controllers (W/S drive, A/D steer, L ignition arms it).
+  Change its settings in `/borehud/config/router.cfg` (any key of its `CFG`), because
+  updates replace `router.lua`. If it stops (a missing speed controller, say), the error
+  shows under bore_tx's lines and in `/borehud/logs/router.log`, and bore_tx keeps
+  running. Ctrl+T stops both and zeroes the tracks.
+
 Both update themselves from this repo, so there is no more pasting from pastebin.
 
 ## Install
@@ -43,6 +51,7 @@ Commands (Ctrl+T first, to get to the shell):
 | `update rollback` | Undo the last update |
 | `update log` | The end of `/borehud/logs/update.log` |
 | `update auto on` / `off` | Install automatically, or only report |
+| `router scan` | Print link frequencies as you press panel keys |
 | `bore_tx dump` | Write every peripheral and its methods to `bore_dump.txt` |
 
 Settings are in `/borehud/config/github.cfg`: `enabled`, `owner`, `repo`, `branch`,
