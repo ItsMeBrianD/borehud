@@ -63,7 +63,8 @@ Commands (Ctrl+T first, to get to the shell):
 | `router scan` | Print link frequencies as you press panel keys |
 | (panel) snap | With `inputs.snap = { item1, item2 }` in `router.cfg`: while the signal is high, the bore slowly turns to the nearest 90 deg (A/D override it; `snapTurn`, `snapDeadband` tune it) |
 | `router assign` | Spin each speed controller in turn and say which is the left track, right track or borehead; saved to `router.cfg` |
-| `router head on` / `off` | Spin the borehead up to `headRpm` (256) when the router starts, or not |
+| (panel) drill activation | Industrial belt + crushing wheel link: the borehead ramps up to `headRpm` (256) while it's on and stops when it's off |
+| `router head on` / `off` | Only with the drill input turned off (`inputs = { head = false }`): spin the head up at start, or not |
 | `bore_tx dump` | Write every peripheral and its methods to `bore_dump.txt` |
 
 Settings are in `/borehud/config/github.cfg`: `enabled`, `owner`, `repo`, `branch`,

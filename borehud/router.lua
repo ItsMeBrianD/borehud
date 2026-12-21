@@ -6,10 +6,13 @@
 --   router scan      print link frequencies as you press panel keys (fill CFG.inputs)
 --   router assign    find out which speed controller is which: nudges each one
 --                    and asks (left track / right track / borehead), then saves it
---   router head on|off   spin the borehead up when the router starts, or not
+--   router head on|off   with no drill input: spin the borehead up at start, or not
 --
 -- Actions (optional panel links, add them under inputs in router.cfg):
---   inputs.head = { a, b }   borehead spins while this signal is high
+--   inputs.head = { a, b }   drill activation: the borehead spins up while this
+--                            signal is high, stops when it's low (default: the
+--                            industrial belt + crushing wheel link; set it to
+--                            false to spin up at start instead)
 --   inputs.snap = { a, b }   while high, slowly turn to the nearest 90 deg
 --                            (A/D still override it). Heading comes from the
 --                            ship API's getEuler yaw, or a navigation table.
@@ -33,6 +36,7 @@ local CFG = {
     right    = { BELT, "createdeco:andesite_sheet" },  -- Steering Right (D)
     forward  = { BELT, "minecraft:blaze_rod" },        -- Throttle Press (W)
     back     = { BELT, "minecraft:stick" },            -- Throttle Lift  (S)
+    head     = { BELT, "create:crushing_wheel" },      -- Drill activation: head spins while on
   },
   tracks = {
     left  = { name = "ship_Create_RotationSpeedController_0", invert = false },
@@ -57,7 +61,13 @@ if fs.exists(CFG_PATH) then
   saved = h and textutils.unserialise(h.readAll() or "")
   if h then h.close() end
   if type(saved) ~= "table" then error(CFG_PATH .. " isn't a valid table", 0) end
-  for k, v in pairs(saved) do CFG[k] = v end
+  for k, v in pairs(saved) do
+    if k == "inputs" and type(v) == "table" then
+      for ik, iv in pairs(v) do CFG.inputs[ik] = iv or nil end   -- per input; false removes one
+    else
+      CFG[k] = v
+    end
+  end
 end
 
 local function save()
