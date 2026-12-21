@@ -5,8 +5,16 @@ CC: Tweaked scripts for a heads-up display of a bore (a Create / Sable ship):
 - `borehud/bore_tx.lua` runs on the bore's onboard computer. It reads every peripheral
   the avionics controller bridges and broadcasts a metrics packet on channel 4242.
 - `borehud/bore_hud.lua` runs on Advanced Peripherals Smart Glasses (Overlay module plus
-  a wireless or ender modem) and draws the panel. Tap the hotkey for the next page, hold
-  it to hide or show the HUD.
+  a wireless or ender modem) and draws the panel. The first page is a short summary:
+  tracks on the ground, fuel, cargo, any warnings and the top suspension tip. Tap the
+  hotkey to page through every peripheral, hold it to hide or show the HUD. Panel
+  settings: `bore_hud set <key> <value>` (saved in `/borehud/config/hud.cfg`), for example
+  `bore_hud set guiWidth 822` (bigger moves it right) or `bore_hud set summaryOnly true`.
+- Suspension tuning: bore_tx watches every wheel mount (extension, lift-off, grip) and
+  the roll and pitch while you drive, and turns that into plain suggestions (lifting while
+  tilted, sitting on the compression stop, rocking, riding too heavy). The top tip shows
+  on the HUD. For a test: `tune reset` (reboots), drive a loop for a minute or two, then
+  Ctrl+T and `tune` for the full report.
 
 - `borehud/router.lua` also runs on the bore's computer, next to bore_tx. It reads the
   control panel's Redstone Link signals through Propulsion: Simulated's `links` API and
@@ -51,6 +59,7 @@ Commands (Ctrl+T first, to get to the shell):
 | `update rollback` | Undo the last update |
 | `update log` | The end of `/borehud/logs/update.log` |
 | `update auto on` / `off` | Install automatically, or only report |
+| `tune` / `tune reset` | Suspension report / start a new test drive |
 | `router scan` | Print link frequencies as you press panel keys |
 | `bore_tx dump` | Write every peripheral and its methods to `bore_dump.txt` |
 

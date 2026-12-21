@@ -259,9 +259,12 @@ R.wheel_mount = function(p, name, ctx)
   local a = ctx.agg.wheels or { n = 0, lifted = 0, ext = 0, minF = nil, brake = 0, spin = 0 }
   ctx.agg.wheels = a
   a.n = a.n + 1
-  if call(p, "isLiftedUp") then a.lifted = a.lifted + 1 end
-  a.ext = a.ext + (call(p, "getExtension") or 0)
+  local lifted, ext = call(p, "isLiftedUp"), call(p, "getExtension")
+  if lifted then a.lifted = a.lifted + 1 end
+  a.ext = a.ext + (ext or 0)
   local f = call(p, "getTouchingFriction")
+  ctx.agg.wheelList = ctx.agg.wheelList or {}
+  table.insert(ctx.agg.wheelList, { name = name, ext = ext, lifted = lifted and true or false, grip = f })
   if f then a.minF = math.min(a.minF or f, f) end
   a.brake = math.max(a.brake, call(p, "getBrake") or 0)
   a.spin = math.max(a.spin, math.abs(call(p, "getAngularVelocity") or 0))
@@ -310,7 +313,10 @@ local function readFluid(p, name, ctx)
   for _, t in pairs(tanks) do
     if t.name then
       any = true
-      row(s, (t.name:gsub("^.-:", ""):sub(1, 12)), num(t.amount or 0, 0, "mB"))
+      local fluid = t.name:gsub("^.-:", "")
+      row(s, fluid:sub(1, 12), num(t.amount or 0, 0, "mB"))
+      ctx.agg.fluid = ctx.agg.fluid or {}
+      table.insert(ctx.agg.fluid, { fluid, t.amount or 0 })
     end
   end
   if not any then row(s, "Tank", "empty", "warn") end
@@ -456,6 +462,18 @@ local function sample()
     row(s, "Susp avg", num(w.ext / w.n, 2))
     if w.minF then row(s, "Grip min", num(w.minF, 2), w.minF < 0.6 and "warn" or nil) end
     if w.brake > 0 then row(s, "Brake", num(w.brake * 100, 0, "%"), "warn") end
+    ctx.head.grounded = { w.n - w.lifted, w.n }
+    ctx.head.grip = w.minF
+  end
+  if a.fluid then
+    -- one entry per fluid, summed over tanks
+    local by, order = {}, {}
+    for _, f in ipairs(a.fluid) do
+      if not by[f[1]] then by[f[1]] = 0; order[#order + 1] = f[1] end
+      by[f[1]] = by[f[1]] + f[2]
+    end
+    ctx.head.fluids = {}
+    for _, n in ipairs(order) do ctx.head.fluids[#ctx.head.fluids + 1] = { n, by[n] } end
   end
   if a.kin then
     local k = a.kin
@@ -497,6 +515,7 @@ local function sample()
     t = os.epoch("utc"),
     head = h,
     secs = ctx.secs,
+    wheels = ctx.agg.wheelList,
   }
 end
 
@@ -549,11 +568,36 @@ term.clear(); term.setCursorPos(1, 1)
 print(("bore_tx: '%s' on channel %d"):format(CFG.name, CFG.channel))
 print("Ctrl+T to stop. 'bore_tx dump' lists peripherals.")
 
+-- Suspension tuning (lib/tune.lua): always on. `tune` prints the report,
+-- `tune reset` starts a new test drive.
+local TUNE_FILE, TUNE_RESET = "/borehud/logs/tune.txt", "/borehud/logs/tune.reset"
+local okTune, Tune = pcall(dofile, "/borehud/lib/tune.lua")
+local tune = okTune and type(Tune) == "table" and Tune.new() or nil
+local tuneSavedAt = 0
+local function saveTune()
+  pcall(function()
+    if not fs.exists("/borehud/logs") then fs.makeDir("/borehud/logs") end
+    local f = fs.open(TUNE_FILE, "w")
+    f.write(table.concat(tune:lines(), "\n") .. "\n")
+    f.close()
+  end)
+end
+
 local sent = 0
 while true do
   local started = os.clock()
   local ok, pkt = pcall(sample)
   if ok then
+    local wheels = pkt.wheels
+    pkt.wheels = nil
+    if tune then
+      if fs.exists(TUNE_RESET) then fs.delete(TUNE_RESET); tune = Tune.new() end
+      local h = pkt.head
+      local spd = h.speed or (h.fwd and math.abs(h.fwd)) or 0
+      tune:add(wheels, h.roll, h.pitch, os.epoch("utc") / 1000, spd > 0.2)
+      h.tune, h.tuneS = tune:hint()
+      if os.clock() - tuneSavedAt >= 15 and tune.n > 0 then tuneSavedAt = os.clock(); saveTune() end
+    end
     modem.transmit(CFG.channel, CFG.channel, pkt)
     sent = sent + 1
     term.setCursorPos(1, 4); term.clearLine()

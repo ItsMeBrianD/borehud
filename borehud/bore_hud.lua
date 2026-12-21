@@ -1,6 +1,8 @@
 -- bore_hud.lua : runs on the Smart Glasses (Advanced Peripherals 0.8).
 -- Needs: Overlay module + a wireless (or ender) modem in a peripheral slot.
 -- Optional: Hotkey module. Tap the hotkey = next page, hold it = hide/show.
+-- The first page is the short summary (tracks, fuel, cargo, warnings, the
+-- suspension tip); the pages after it list every peripheral.
 --
 -- Listens for packets from bore_tx.lua and draws a small metrics panel.
 --
@@ -17,8 +19,9 @@ local CFG = {
   offsetX    = 0,          -- extra nudge in GUI pixels (+ = right)
   offsetY    = 0,          -- extra nudge in GUI pixels (+ = down), e.g. 40 to clear potion icons
   margin     = 4,
-  width      = 190,        -- panel width in GUI pixels
-  valueCol   = 76,         -- x offset of the value column
+  width      = 160,        -- panel width in GUI pixels
+  valueCol   = 64,         -- x offset of the value column
+  summaryOnly = false,     -- true: the hotkey never shows the full peripheral pages
   charW      = 6,          -- GUI pixels per character, for cutting long text
   lineH      = 9,
   maxLines   = 22,         -- lines per page (below the header)
@@ -218,7 +221,8 @@ local function drawAttitude(pitch, roll, status)
   set(attLine, "Color", STATUS_COL[status] or COL.horizon)
 end
 
-local page, hidden = 1, false
+local summary
+local page, hidden = 0, false   -- page 0 = summary, 1.. = every peripheral
 local last, lastT = nil, nil
 local received, ignored = 0, 0
 
@@ -249,6 +253,67 @@ local function status()
   print(hidden and "HUD hidden (hold hotkey)" or "")
   print("Ctrl+T to stop")
   term.setTextColor(colors.white)
+end
+
+-- Split text into lines that fit the panel.
+local function wrap(text, px, maxLines)
+  local n = math.max(8, math.floor(px / CFG.charW))
+  local out, line = {}, ""
+  for word in tostring(text):gmatch("%S+") do
+    if line == "" then line = word
+    elseif #line + 1 + #word <= n then line = line .. " " .. word
+    else out[#out + 1] = line; line = word end
+  end
+  if line ~= "" then out[#out + 1] = line end
+  while #out > maxLines do table.remove(out) end
+  return out
+end
+
+local function amount(mb)
+  if mb >= 10000 then return ("%.0f B"):format(mb / 1000) end
+  return ("%d mB"):format(mb)
+end
+
+-- The short page: only what you look at while driving, plus warnings.
+function summary(pkt, h)
+  local out = {}
+  local function add(k, v, c) out[#out + 1] = { k, COL.key, v, c or COL.val } end
+  if h.grounded then
+    local down, n = h.grounded[1], h.grounded[2]
+    local c = down < n and (down * 2 <= n and COL.bad or COL.warn) or COL.ok
+    local v = down .. "/" .. n .. " down"
+    if h.grip and h.grip < 0.99 then v = ("%d/%d  grip %.2f"):format(down, n, h.grip) end
+    add("Tracks", v, c)
+  end
+  for i, fl in ipairs(h.fluids or {}) do
+    if i > 2 then break end
+    add(fl[1]:gsub("_", " "), amount(fl[2]), fl[2] <= 0 and COL.bad or nil)
+  end
+  if h.cargo then
+    add("Cargo", ("%d%%"):format(math.floor(h.cargo * 100 + 0.5)), (h.cargo > 0.95 and COL.bad) or (h.cargo > 0.8 and COL.warn) or nil)
+  end
+  -- warnings from any section the lines above don't already cover
+  local skip = { Storage = true, Velocity = true }
+  local warned = 0
+  for _, sec in ipairs(pkt.secs or {}) do
+    local title = tostring(sec.title)
+    if not skip[title] and not title:match("^Tracks") then
+      for _, r in ipairs(sec.rows or {}) do
+        if (r[3] == "warn" or r[3] == "bad") and warned < 4 then
+          warned = warned + 1
+          add(title, tostring(r[2]), STATUS_COL[r[3]])
+        end
+      end
+    end
+  end
+  if h.tune then
+    out[#out + 1] = { "Suspension", COL.title }
+    for _, line in ipairs(wrap(h.tune, CFG.width, 3)) do
+      out[#out + 1] = { line, STATUS_COL[h.tuneS] or COL.warn }
+    end
+  end
+  if #out == 0 then add("All good", "") end
+  return out
 end
 
 local function render()
@@ -289,17 +354,23 @@ local function render()
   set(hRow1, "Color", (h.stress and h.stress >= 0.95 and COL.bad) or (h.stress and h.stress >= 0.8 and COL.warn) or COL.val)
   drawAttitude(h.pitch, h.roll, worst)
 
-  -- flatten sections into lines
-  local flat = {}
-  for _, s in ipairs(last.secs or {}) do
-    flat[#flat + 1] = { s.title, COL.title }
-    for _, r in ipairs(s.rows or {}) do
-      flat[#flat + 1] = { "  " .. tostring(r[1]), COL.key, tostring(r[2]), STATUS_COL[r[3]] or COL.val }
+  local flat
+  local pages = 1
+  if page == 0 then
+    flat = summary(last, h)
+  else
+    -- every section, every row
+    flat = {}
+    for _, s in ipairs(last.secs or {}) do
+      flat[#flat + 1] = { s.title, COL.title }
+      for _, r in ipairs(s.rows or {}) do
+        flat[#flat + 1] = { "  " .. tostring(r[1]), COL.key, tostring(r[2]), STATUS_COL[r[3]] or COL.val }
+      end
     end
+    pages = math.max(1, math.ceil(#flat / CFG.maxLines))
+    if page > pages then page = 0; flat = summary(last, h); pages = 1 end
   end
-  local pages = math.max(1, math.ceil(#flat / CFG.maxLines))
-  if page > pages then page = 1 end
-  local first = (page - 1) * CFG.maxLines
+  local first = page > 0 and (page - 1) * CFG.maxLines or 0
   local used = 0
   for i = 1, CFG.maxLines do
     local e = flat[first + i]
@@ -310,8 +381,8 @@ local function render()
       setLine(i)
     end
   end
-  if pages > 1 then
-    setLine(math.min(CFG.maxLines, used + 1), "  page " .. page .. "/" .. pages, COL.dim, hasHotkey and "(hotkey)" or "", COL.dim)
+  if page > 0 then
+    setLine(math.min(CFG.maxLines, used + 1), "page " .. page .. "/" .. pages, COL.dim, hasHotkey and "(hotkey)" or "", COL.dim)
     used = math.min(CFG.maxLines, used + 1)
   end
   setBgHeight(HEAD_LINES * CFG.lineH + 8 + used * CFG.lineH)
@@ -345,7 +416,7 @@ while true do
       setVisible(not hidden)
       if not hidden then render() end
     else
-      page = page + 1
+      page = CFG.summaryOnly and 0 or page + 1
       render()
     end
   end

@@ -268,9 +268,51 @@ test("manual rollback", function()
   eq(disk("/borehud/bore_hud.lua"), "hud v1")
 end)
 
+local Tune = dofile("borehud/lib/tune.lua")
+local function drive(t, n, f)
+  for i = 1, n do
+    local wheels, roll, pitch = f(i)
+    t:add(wheels, roll, pitch, i * 0.5, true)
+  end
+end
+local function tips(t) local out = {} for _, x in ipairs(t:analyse().tips) do out[#out + 1] = x.text end return table.concat(out, " | ") end
+
+test("tune: quiet drive gives no hint", function()
+  local t = Tune.new()
+  drive(t, 60, function() return { { name = "a", ext = 0.5, lifted = false, grip = 1 }, { name = "b", ext = 0.5, lifted = false, grip = 1 } }, 0, 0 end)
+  eq(t:hint(), nil)
+  assert(tips(t):find("barely moves"), tips(t))
+end)
+
+test("tune: a wheel lifting while tilted", function()
+  local t = Tune.new()
+  drive(t, 60, function(i)
+    local tilt = i % 4 == 0
+    return { { name = "ship_wheel_mount_0", ext = 0.6, lifted = tilt, grip = 1 },
+             { name = "ship_wheel_mount_1", ext = 0.4 + (i % 3) * 0.05, lifted = false, grip = 1 } }, tilt and 8 or 1, 0
+  end)
+  local hint, lvl = t:hint()
+  assert(hint and hint:find("wheel mount 0 lifts 25%%") and hint:find("tilted"), tostring(hint))
+  eq(lvl, "bad")
+end)
+
+test("tune: bottoming out and rocking", function()
+  local t = Tune.new()
+  drive(t, 240, function(i)
+    local e = (i % 2 == 0) and 0.30 or 0.30 + (i % 5) * 0.05
+    return { { name = "a", ext = e, lifted = false, grip = 0.4 }, { name = "b", ext = 0.30 + (i % 5) * 0.05, lifted = false, grip = 1 } },
+      (i % 2 == 0) and 3 or -3, 0
+  end)
+  local all = tips(t)
+  assert(all:find("compression stop"), all)
+  assert(all:find("rocks"), all)
+  assert(all:find("Grip dropped"), all)
+  assert(#t:lines() > 4)
+end)
+
 test("every Lua file compiles", function()
   for _, path in ipairs({ "startup.lua", "install.lua", "borehud/bore_tx.lua", "borehud/bore_hud.lua",
-      "borehud/update.lua", "borehud/router.lua", "borehud/lib/github.lua", "borehud/lib/ghupdate.lua" }) do
+      "borehud/update.lua", "borehud/router.lua", "borehud/tune.lua", "borehud/lib/tune.lua", "borehud/lib/github.lua", "borehud/lib/ghupdate.lua" }) do
     local fn, err = load(readRepoFile(path), "=" .. path)
     if not fn then error(err) end
   end

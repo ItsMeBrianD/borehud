@@ -14,6 +14,7 @@ shell.setAlias("bore_tx", ROOT .. "/bore_tx.lua")
 shell.setAlias("bore_hud", ROOT .. "/bore_hud.lua")
 shell.setAlias("update", ROOT .. "/update.lua")
 shell.setAlias("router", ROOT .. "/router.lua")
+shell.setAlias("tune", ROOT .. "/tune.lua")
 
 local function readToken(path)
   if not fs.exists(path) then return nil end
