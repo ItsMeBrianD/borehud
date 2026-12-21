@@ -94,8 +94,11 @@ local function axisName(name)
       or name:match("_(starboard)_") or name:match("_(up)_") or name:match("_(down)_")
 end
 
+-- "ship_createdieselgenerators:canister_block_entity_0" -> "canister 0"
 local function short(name)
-  return (name:gsub("^ship_", ""):gsub("_", " "))
+  local n = name:gsub("^ship_", ""):gsub("^[%w_]+:", "")
+  n = n:gsub("_block_entity", ""):gsub("_tile_entity", ""):gsub("_entity", "")
+  return (n:gsub("_", " "))
 end
 
 ---------------------------------------------------------------- per-type readers

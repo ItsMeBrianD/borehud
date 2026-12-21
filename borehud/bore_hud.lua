@@ -3,6 +3,12 @@
 -- Optional: Hotkey module. Tap the hotkey = next page, hold it = hide/show.
 --
 -- Listens for packets from bore_tx.lua and draws a small metrics panel.
+--
+--   bore_hud                     run the HUD
+--   bore_hud set <key> <value>   change a CFG value below, e.g.
+--                                `bore_hud set guiWidth 822` (bigger = further right)
+--   bore_hud reset               forget the values set that way
+-- Values set here live in /borehud/config/hud.cfg and survive updates.
 
 local CFG = {
   channel    = 4242,       -- must match bore_tx.lua
@@ -11,16 +17,59 @@ local CFG = {
   offsetX    = 0,          -- extra nudge in GUI pixels (+ = right)
   offsetY    = 0,          -- extra nudge in GUI pixels (+ = down), e.g. 40 to clear potion icons
   margin     = 4,
-  width      = 175,        -- panel width in GUI pixels
-  valueCol   = 62,         -- x offset of the value column
+  width      = 190,        -- panel width in GUI pixels
+  valueCol   = 76,         -- x offset of the value column
+  charW      = 6,          -- GUI pixels per character, for cutting long text
   lineH      = 9,
   maxLines   = 22,         -- lines per page (below the header)
   staleAfter = 3,          -- seconds without a packet before NO SIGNAL
   bg = 0x000000, bgOpacity = 0.40,
   holdMs     = 500,        -- hotkey held longer than this toggles the HUD
-  guiWidth   = nil,        -- GUI width in GUI pixels; set if "topright" lands in the wrong place
-  guiHeight  = nil,        -- same for "bottom..." anchors
+  -- The overlay doesn't tell us the screen size, so "topright" needs the GUI
+  -- width: the window's width in pixels / Minecraft's GUI scale. 822 x 516 is
+  -- a full-screen 4112 x 2580 window at GUI scale 5.
+  guiWidth   = 822,
+  guiHeight  = 516,        -- only used by the "bottom..." anchors
 }
+
+local CFG_PATH = "/borehud/config/hud.cfg"
+local function loadSaved()
+  if not fs.exists(CFG_PATH) then return {} end
+  local h = fs.open(CFG_PATH, "r")
+  local t = h and textutils.unserialise(h.readAll() or "")
+  if h then h.close() end
+  return type(t) == "table" and t or {}
+end
+local saved = loadSaved()
+for k, v in pairs(saved) do if CFG[k] ~= nil or k == "onlyFrom" then CFG[k] = v end end
+
+local args = { ... }
+if args[1] == "set" or args[1] == "reset" then
+  if args[1] == "reset" then
+    saved = {}
+  else
+    local key, raw = args[2], args[3]
+    if not key or CFG[key] == nil and key ~= "onlyFrom" then
+      local names = {}
+      for k in pairs(CFG) do names[#names + 1] = k end
+      table.sort(names)
+      print("Usage: bore_hud set <key> <value>. Keys: " .. table.concat(names, ", "))
+      return
+    end
+    local value
+    if raw == nil or raw == "nil" then value = nil
+    elseif raw == "true" or raw == "false" then value = raw == "true"
+    elseif tonumber(raw) then value = tonumber(raw)
+    else value = raw end
+    saved[key] = value
+  end
+  if not fs.exists(fs.getDir(CFG_PATH)) then fs.makeDir(fs.getDir(CFG_PATH)) end
+  local h = fs.open(CFG_PATH, "w")
+  h.write(textutils.serialise(saved))
+  h.close()
+  print("Saved. Reboot (or run bore_hud) to see it.")
+  return
+end
 
 local COL = {
   title = 0xFFC94A, key = 0xB8B8B8, val = 0xFFFFFF,
@@ -53,18 +102,28 @@ local function set(obj, field, value)
   if f then pcall(f, value) end
 end
 
+-- Rectangles are placed by their centre; these take the top-left corner.
+local function rect(x, y, w, h, color, opacity)
+  return ov.createRectangle({ gui = true, x = x + w / 2, y = y + h / 2, sizeX = w, sizeY = h,
+    color = color, opacity = opacity })
+end
+
+local function fit(text, px)
+  text = tostring(text or "")
+  local n = math.max(1, math.floor(px / CFG.charW))
+  if #text <= n then return text end
+  return text:sub(1, n - 1) .. "~"
+end
+
 local function txt(x, y, color, size)
   return ov.createText({ gui = true, x = x, y = y, content = "", color = color or COL.val,
     shadow = true, fontSize = size or 1 })
 end
 
 ---------------------------------------------------------------- layout
--- getGuiSize may report raw window pixels; convert to GUI pixels if so
--- The overlay's size call differs between versions: try each name, and take
--- either plain numbers (w, h, scale) or a table. Raw window pixels (bigger
--- than any GUI) are divided by the GUI scale.
-local guiW, guiH, guiScale = 640, 360, 1
-local guiSrc = "default (no size from overlay)"
+-- If the overlay can report its size, use that; else CFG.guiWidth/guiHeight.
+local guiW, guiH, guiScale = CFG.guiWidth, CFG.guiHeight, 1
+local guiSrc = "CFG.guiWidth (bore_hud set guiWidth N)"
 do
   for _, name in ipairs({ "getGuiSize", "getScreenSize", "getSize", "getWindowSize" }) do
     local fn = ov[name]
@@ -84,8 +143,8 @@ do
       end
     end
   end
-  if CFG.guiWidth then guiW, guiSrc = CFG.guiWidth, "CFG.guiWidth" end
-  if CFG.guiHeight then guiH = CFG.guiHeight end
+  if saved.guiWidth then guiW, guiSrc = saved.guiWidth, "hud.cfg (bore_hud set guiWidth N)" end
+  if saved.guiHeight then guiH = saved.guiHeight end
 end
 
 local HEAD_LINES = 3
@@ -94,8 +153,12 @@ local X = (CFG.anchor:match("right") and (guiW - CFG.width - CFG.margin) or CFG.
 local Y = (CFG.anchor:match("^bottom") and (guiH - panelH - CFG.margin) or CFG.margin) + CFG.offsetY
 local ATT = 22 -- attitude indicator size
 
-local bg = ov.createRectangle({ gui = true, x = X - 2, y = Y - 2, sizeX = CFG.width + 4,
-  sizeY = 10, color = CFG.bg, opacity = CFG.bgOpacity })
+local BG_W = CFG.width + 4
+local bg = rect(X - 2, Y - 2, BG_W, 10, CFG.bg, CFG.bgOpacity)
+local function setBgHeight(h)
+  set(bg, "SizeY", h)
+  set(bg, "Y", Y - 2 + h / 2)
+end
 
 local hTitle = txt(X, Y, COL.title)
 local hLink  = txt(X + CFG.width - 44, Y, COL.dim)
@@ -105,12 +168,10 @@ local hRow2  = txt(X, Y + 2 * CFG.lineH + 1, COL.val)
 -- attitude widget: frame + horizon line that rolls/pitches with the bore
 local attCX = X + CFG.width - ATT / 2 - 2
 local attCY = Y + CFG.lineH + ATT / 2 + 1
-local attFrame = ov.createRectangle({ gui = true, x = attCX - ATT / 2, y = attCY - ATT / 2,
-  sizeX = ATT, sizeY = ATT, color = COL.frame, opacity = 0.6 })
+local attFrame = rect(attCX - ATT / 2, attCY - ATT / 2, ATT, ATT, COL.frame, 0.6)
 local attLine = ov.createLine({ gui = true, x = attCX - ATT / 2, y = attCY, endX = attCX + ATT / 2,
   endY = attCY, color = COL.horizon, width = 2 })
-local attNose = ov.createRectangle({ gui = true, x = attCX - 1, y = attCY - 1, sizeX = 2, sizeY = 2,
-  color = 0xFFFFFF })
+local attNose = rect(attCX - 1, attCY - 1, 2, 2, 0xFFFFFF, 1)
 
 local bodyY = Y + HEAD_LINES * CFG.lineH + 6
 local lines = {}
@@ -121,8 +182,9 @@ end
 
 local function setLine(i, k, kc, v, vc)
   local L = lines[i]
-  set(L.k, "Content", k or ""); set(L.k, "Color", kc or COL.key)
-  set(L.v, "Content", v or ""); set(L.v, "Color", vc or COL.val)
+  local keyPx = v and v ~= "" and (CFG.valueCol - 4) or CFG.width
+  set(L.k, "Content", fit(k, keyPx)); set(L.k, "Color", kc or COL.key)
+  set(L.v, "Content", fit(v, CFG.width - CFG.valueCol)); set(L.v, "Color", vc or COL.val)
 end
 
 local function setVisible(on)
@@ -172,6 +234,7 @@ local function status()
   print("hotkey module: " .. (hasHotkey and "yes" or "no"))
   print(("gui %dx%d scale %s, panel at %d,%d"):format(guiW, guiH, tostring(guiScale), X, Y))
   print("size from: " .. guiSrc)
+  print("not flush right? bore_hud set guiWidth N")
   print("")
   if not lastT then
     term.setTextColor(colors.orange); print("waiting for bore_tx...")
@@ -199,12 +262,12 @@ local function render()
     set(hRow1, "Content", "ch " .. CFG.channel)
     set(hRow2, "Content", "")
     for i = 1, CFG.maxLines do setLine(i) end
-    set(bg, "SizeY", HEAD_LINES * CFG.lineH + 8)
+    setBgHeight(HEAD_LINES * CFG.lineH + 8)
     return
   end
 
   local h = last.head or {}
-  set(hTitle, "Content", tostring(last.name or "bore"):sub(1, 18))
+  set(hTitle, "Content", fit(last.name or "bore", CFG.width - ATT - 40))
   if stale then
     set(hLink, "Content", "NO SIGNAL " .. f((now - lastT) / 1000) .. "s"); set(hLink, "Color", COL.bad)
     set(hLink, "X", X + CFG.width - 90)
@@ -218,8 +281,8 @@ local function render()
   local row2 = string.format("P %s  R %s", f(h.pitch, 0), f(h.roll, 0))
   if h.alt then row2 = row2 .. "  Y " .. f(h.alt) end
   if h.stress then row1 = row1 .. "  SU " .. f(h.stress * 100) .. "%" end
-  set(hRow1, "Content", row1)
-  set(hRow2, "Content", row2)
+  set(hRow1, "Content", fit(row1, CFG.width - ATT - 6))
+  set(hRow2, "Content", fit(row2, CFG.width - ATT - 6))
   local worst = (h.rollS == "bad" or h.pitchS == "bad") and "bad"
              or ((h.rollS == "warn" or h.pitchS == "warn") and "warn") or nil
   set(hRow2, "Color", STATUS_COL[worst] or COL.val)
@@ -251,7 +314,7 @@ local function render()
     setLine(math.min(CFG.maxLines, used + 1), "  page " .. page .. "/" .. pages, COL.dim, hasHotkey and "(hotkey)" or "", COL.dim)
     used = math.min(CFG.maxLines, used + 1)
   end
-  set(bg, "SizeY", HEAD_LINES * CFG.lineH + 8 + used * CFG.lineH)
+  setBgHeight(HEAD_LINES * CFG.lineH + 8 + used * CFG.lineH)
 end
 
 ---------------------------------------------------------------- main loop
