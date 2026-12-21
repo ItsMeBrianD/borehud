@@ -18,7 +18,8 @@ local CFG = {
   staleAfter = 3,          -- seconds without a packet before NO SIGNAL
   bg = 0x000000, bgOpacity = 0.40,
   holdMs     = 500,        -- hotkey held longer than this toggles the HUD
-  guiWidth   = nil,        -- set if "topright" lands in the wrong place
+  guiWidth   = nil,        -- GUI width in GUI pixels; set if "topright" lands in the wrong place
+  guiHeight  = nil,        -- same for "bottom..." anchors
 }
 
 local COL = {
@@ -59,14 +60,32 @@ end
 
 ---------------------------------------------------------------- layout
 -- getGuiSize may report raw window pixels; convert to GUI pixels if so
-local guiW, guiH, guiScale = 427, 240, 1
+-- The overlay's size call differs between versions: try each name, and take
+-- either plain numbers (w, h, scale) or a table. Raw window pixels (bigger
+-- than any GUI) are divided by the GUI scale.
+local guiW, guiH, guiScale = 640, 360, 1
+local guiSrc = "default (no size from overlay)"
 do
-  local ok, w, h, sc = pcall(ov.getGuiSize)
-  if ok and type(w) == "number" then
-    guiW, guiH, guiScale = w, h or guiH, sc or 1
-    if guiScale > 1 and guiW > 1000 then guiW, guiH = guiW / guiScale, guiH / guiScale end
+  for _, name in ipairs({ "getGuiSize", "getScreenSize", "getSize", "getWindowSize" }) do
+    local fn = ov[name]
+    if type(fn) == "function" then
+      local ok, w, h, sc = pcall(fn)
+      if ok and type(w) == "table" then
+        local t = w
+        w = t.width or t.w or t.x or t[1]
+        h = t.height or t.h or t.y or t[2]
+        sc = t.scale or t.guiScale or t[3]
+      end
+      if ok and type(w) == "number" and w > 0 then
+        guiW, guiH, guiScale = w, (type(h) == "number" and h) or guiH, (type(sc) == "number" and sc) or 1
+        guiSrc = ("%s -> %s x %s, scale %s"):format(name, tostring(w), tostring(h), tostring(sc))
+        if guiScale > 1 and guiW / guiScale >= 320 then guiW, guiH = guiW / guiScale, guiH / guiScale end
+        break
+      end
+    end
   end
-  if CFG.guiWidth then guiW = CFG.guiWidth end
+  if CFG.guiWidth then guiW, guiSrc = CFG.guiWidth, "CFG.guiWidth" end
+  if CFG.guiHeight then guiH = CFG.guiHeight end
 end
 
 local HEAD_LINES = 3
@@ -152,6 +171,7 @@ local function status()
   print("overlay objects: " .. tostring(okc and count or "?"))
   print("hotkey module: " .. (hasHotkey and "yes" or "no"))
   print(("gui %dx%d scale %s, panel at %d,%d"):format(guiW, guiH, tostring(guiScale), X, Y))
+  print("size from: " .. guiSrc)
   print("")
   if not lastT then
     term.setTextColor(colors.orange); print("waiting for bore_tx...")
