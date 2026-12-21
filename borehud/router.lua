@@ -22,7 +22,7 @@ local CFG = {
   },
   tracks = {
     left  = { name = "ship_Create_RotationSpeedController_0", invert = false },
-    right = { name = "ship_Create_RotationSpeedController_1", invert = true },
+    right = { name = "ship_Create_RotationSpeedController_1", invert = false },
   },
   drive = 64, turn = 48, maxRpm = 256, poll = 0.1,
 }
